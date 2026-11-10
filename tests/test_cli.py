@@ -66,11 +66,18 @@ class RunChatTests(unittest.TestCase):
                 f"{tree_path.with_suffix('.svg')}",
                 output,
             )
-            self.assertTrue(
-                any(
-                    "TestPersonA è genitore di TestPersonB" in line
-                    for line in output
-                )
+            response = "\n".join(output)
+            self.assertIn(
+                "Albero genealogico caricato; per privacy, "
+                "nomi e relazioni non vengono mostrati in output.",
+                response,
+            )
+            self.assertNotIn("TestPersonA", response)
+            self.assertNotIn("TestPersonB", response)
+            self.assertIn("TestPersonA", tree_path.read_text(encoding="utf-8"))
+            self.assertIn(
+                "TestPersonB",
+                tree_path.with_suffix(".svg").read_text(encoding="utf-8"),
             )
 
     def test_chat_saves_sibling_relationships_and_shows_tree(self) -> None:
@@ -93,12 +100,10 @@ class RunChatTests(unittest.TestCase):
 
             self.assertTrue(tree_path.is_file())
             self.assertTrue(tree_path.with_suffix(".svg").is_file())
-            self.assertTrue(
-                any(
-                    "TestPersonA e TestPersonB sono fratelli/sorelle" in line
-                    for line in output
-                )
-            )
+            response = "\n".join(output)
+            self.assertNotIn("TestPersonA", response)
+            self.assertNotIn("TestPersonB", response)
+            self.assertIn("TestPersonA", tree_path.read_text(encoding="utf-8"))
 
     def test_chat_saves_spouse_relationships_and_shows_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -120,12 +125,10 @@ class RunChatTests(unittest.TestCase):
 
             self.assertTrue(tree_path.is_file())
             self.assertTrue(tree_path.with_suffix(".svg").is_file())
-            self.assertTrue(
-                any(
-                    "TestPersonH e TestPersonK sono coniugi" in line
-                    for line in output
-                )
-            )
+            response = "\n".join(output)
+            self.assertNotIn("TestPersonH", response)
+            self.assertNotIn("TestPersonK", response)
+            self.assertIn("TestPersonH", tree_path.read_text(encoding="utf-8"))
 
     def test_reports_missing_model_and_exits_in_italian(self) -> None:
         messages = iter(["Ciao BitGenesis", " esci "])

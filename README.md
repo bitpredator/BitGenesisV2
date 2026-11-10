@@ -105,7 +105,9 @@ use `/albero mostra`, `/albero aggiungi <genitore> -> <figlio>`, or
 `/albero aggiungi coniugi <nome> -> <nome>` and
 `/albero rimuovi coniugi <nome> -> <nome>`. BitGenesis only records
 relationships stated explicitly and rejects links that would create a cycle.
-These personal files are ignored by Git.
+`/albero mostra` confirms the tree is available without printing names or
+relationships; open the local JSON or SVG file to view its contents. These
+personal files are ignored by Git.
 
 In local mode BitGenesis addresses the person using it as `Utente` in Italian
 and `User` in English; there is no local nickname setting. Choosing a personal

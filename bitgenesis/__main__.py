@@ -281,33 +281,11 @@ def run_chat(
             parts = message.strip().split(maxsplit=2)
             action = parts[1].casefold() if len(parts) > 1 else "mostra"
             try:
-                family_tree = read_family_tree(saved_family_tree_path)
+                read_family_tree(saved_family_tree_path)
                 if action == "mostra" and len(parts) in {1, 2}:
-                    relations = family_tree["parent_child"]
-                    siblings = family_tree["sibling_pairs"]
-                    spouses = family_tree["spouse_pairs"]
-                    summary_lines = [
-                        f"- {relation['parent']} è genitore di "
-                        f"{relation['child']}"
-                        for relation in relations
-                    ]
-                    summary_lines.extend(
-                        f"- {pair['first']} e {pair['second']} sono fratelli/sorelle"
-                        for pair in siblings
-                    )
-                    summary_lines.extend(
-                        f"- {pair['first']} e {pair['second']} sono coniugi"
-                        for pair in spouses
-                    )
-                    summary = (
-                        "\n".join(summary_lines)
-                        if summary_lines
-                        else "Non ci sono ancora relazioni salvate."
-                    )
                     write_output(
-                        f"  BitGenesis > Albero genealogico "
-                        f"({saved_family_tree_path}):\n{summary}\n"
-                        f"Grafica: {saved_family_tree_path.with_suffix('.svg')}"
+                        "  BitGenesis > Albero genealogico caricato; per privacy, "
+                        "nomi e relazioni non vengono mostrati in output."
                     )
                 elif action in {"aggiungi", "rimuovi"} and len(parts) == 3:
                     names = parts[2].split("->", maxsplit=1)
