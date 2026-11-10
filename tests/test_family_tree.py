@@ -1,6 +1,10 @@
+import base64
+import binascii
+import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from bitgenesis.family_tree import (
     add_parent_child,
@@ -21,6 +25,39 @@ from bitgenesis.family_tree import (
 
 
 class FamilyTreeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._storage_patchers = []
+        if os.name != "nt":
+            cls._storage_patchers = [
+                patch(
+                    "bitgenesis.family_tree._protect_data",
+                    side_effect=lambda data: b"test-protected:"
+                    + base64.b64encode(data),
+                ),
+                patch(
+                    "bitgenesis.family_tree._unprotect_data",
+                    side_effect=cls._unprotect_test_data,
+                ),
+            ]
+            for patcher in cls._storage_patchers:
+                patcher.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        for patcher in cls._storage_patchers:
+            patcher.stop()
+
+    @staticmethod
+    def _unprotect_test_data(data: bytes) -> bytes:
+        prefix = b"test-protected:"
+        if not data.startswith(prefix):
+            raise OSError("Invalid test ciphertext.")
+        try:
+            return base64.b64decode(data[len(prefix) :], validate=True)
+        except binascii.Error as error:
+            raise OSError("Invalid test ciphertext.") from error
+
     def test_extracts_only_explicit_parent_child_statements(self) -> None:
         self.assertEqual(
             parse_family_relations(
@@ -119,14 +156,16 @@ class FamilyTreeTests(unittest.TestCase):
             save_family_tree(path, tree)
 
             self.assertEqual(read_family_tree(path), tree)
-            svg = path.with_suffix(".svg").read_text(encoding="utf-8")
+            stored_data = path.read_bytes()
+            self.assertNotIn(b"TestPerson", stored_data)
+            self.assertFalse(path.with_suffix(".svg").exists())
+            svg = render_family_tree_svg(read_family_tree(path))
             self.assertLess(svg.index(">TestPersonA</text>"), svg.index(">TestPersonG</text>"))
             self.assertLess(svg.index(">TestPersonA</text>"), svg.index(">TestPersonB</text>"))
             self.assertLess(svg.index(">TestPersonB</text>"), svg.index(">TestPersonC</text>"))
             self.assertIn("Generazione 1", svg)
             self.assertIn("Generazione 3", svg)
             self.assertFalse(path.with_name(".AlberoGenealogico.json.tmp").exists())
-            self.assertFalse(path.with_name(".AlberoGenealogico.svg.tmp").exists())
 
     def test_siblings_are_saved_at_the_same_generation_and_rendered(self) -> None:
         tree = empty_family_tree()
@@ -143,7 +182,8 @@ class FamilyTreeTests(unittest.TestCase):
                 restored["sibling_pairs"],
                 [{"first": "TestPersonB", "second": "TestPersonC"}],
             )
-            svg = path.with_suffix(".svg").read_text(encoding="utf-8")
+            self.assertFalse(path.with_suffix(".svg").exists())
+            svg = render_family_tree_svg(restored)
             person_b = svg.index(">TestPersonB</text>")
             person_c = svg.index(">TestPersonC</text>")
             self.assertLess(svg.index("Generazione 2", person_b), person_c)
@@ -177,7 +217,8 @@ class FamilyTreeTests(unittest.TestCase):
                 restored["spouse_pairs"],
                 [{"first": "TestPersonH", "second": "TestPersonK"}],
             )
-            svg = path.with_suffix(".svg").read_text(encoding="utf-8")
+            self.assertFalse(path.with_suffix(".svg").exists())
+            svg = render_family_tree_svg(restored)
             self.assertLess(
                 svg.index("Generazione 1", svg.index(">TestPersonH</text>")),
                 svg.index(">TestPersonK</text>"),
@@ -209,12 +250,46 @@ class FamilyTreeTests(unittest.TestCase):
                 '"parent_child": [{"parent": "TestPersonA", "child": "TestPersonB"}]}',
                 encoding="utf-8",
             )
+            path.with_suffix(".svg").write_text(
+                "<svg>TestPersonA</svg>",
+                encoding="utf-8",
+            )
 
             self.assertEqual(
                 read_family_tree(path)["sibling_pairs"],
                 [],
             )
             self.assertEqual(read_family_tree(path)["spouse_pairs"], [])
+            self.assertNotIn(b"TestPerson", path.read_bytes())
+            self.assertFalse(path.with_suffix(".svg").exists())
+
+    def test_tampered_tree_fails_without_overwriting_encrypted_file(self) -> None:
+        tree = empty_family_tree()
+        add_parent_child(tree, "TestPersonA", "TestPersonB")
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "AlberoGenealogico.json"
+            for byte_index in (0, -1):
+                with self.subTest(byte_index=byte_index):
+                    save_family_tree(path, tree)
+                    tampered = bytearray(path.read_bytes())
+                    tampered[byte_index] ^= 0x01
+                    path.write_bytes(tampered)
+                    original_bytes = path.read_bytes()
+
+                    with self.assertRaises((OSError, ValueError)):
+                        read_family_tree(path)
+
+                    self.assertEqual(path.read_bytes(), original_bytes)
+
+    def test_invalid_legacy_json_is_encrypted_before_validation_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "AlberoGenealogico.json"
+            path.write_text('{"person": "TestPersonA"', encoding="utf-8")
+
+            with self.assertRaises(ValueError):
+                read_family_tree(path)
+
+            self.assertNotIn(b"TestPersonA", path.read_bytes())
 
     def test_escapes_names_in_svg(self) -> None:
         tree = empty_family_tree()

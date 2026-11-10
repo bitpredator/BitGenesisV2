@@ -1,5 +1,7 @@
+import base64
 import http.client
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 import tempfile
@@ -13,6 +15,32 @@ from bitgenesis.web import LocalHTTPServer, WebApplication
 
 
 class WebInterfaceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._storage_patchers = []
+        if os.name != "nt":
+            cls._storage_patchers = [
+                patch(
+                    "bitgenesis.family_tree._protect_data",
+                    side_effect=lambda data: b"test-protected:"
+                    + base64.b64encode(data),
+                ),
+                patch(
+                    "bitgenesis.family_tree._unprotect_data",
+                    side_effect=lambda data: base64.b64decode(
+                        data.removeprefix(b"test-protected:"),
+                        validate=True,
+                    ),
+                ),
+            ]
+            for patcher in cls._storage_patchers:
+                patcher.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        for patcher in cls._storage_patchers:
+            patcher.stop()
+
     def setUp(self) -> None:
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)
@@ -434,7 +462,8 @@ class WebInterfaceTests(unittest.TestCase):
             [{"parent": "TestPersonA", "child": "TestPersonB"}],
         )
         self.assertTrue(self.family_tree_path.is_file())
-        self.assertTrue(self.family_tree_path.with_suffix(".svg").is_file())
+        self.assertNotIn(b"TestPerson", self.family_tree_path.read_bytes())
+        self.assertFalse(self.family_tree_path.with_suffix(".svg").exists())
         svg_status, svg = self.request("GET", "/api/family-tree.svg")
         self.assertEqual(svg_status, 200)
         self.assertIn(

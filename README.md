@@ -93,9 +93,9 @@ edit them. The file is ignored by Git because it may contain personal
 preferences.
 
 The chat can also build a local family tree from explicit relationship
-statements in Italian or English. Each accepted statement updates
-`AlberoGenealogico.json` and its generation-ordered
-`AlberoGenealogico.svg`; the web interface displays the graphic as it changes.
+statements in Italian or English. The tree is encrypted for the current
+Windows user in `AlberoGenealogico.json`; the web interface renders its
+generation-ordered graphic on demand without saving a plaintext SVG.
 Siblings and spouses are placed at the same generation and shown with separate connectors.
 Use its form to add either relation or remove an incorrect link. In the terminal,
 use `/albero mostra`, `/albero aggiungi <genitore> -> <figlio>`, or
@@ -106,8 +106,10 @@ use `/albero mostra`, `/albero aggiungi <genitore> -> <figlio>`, or
 `/albero rimuovi coniugi <nome> -> <nome>`. BitGenesis only records
 relationships stated explicitly and rejects links that would create a cycle.
 `/albero mostra` confirms the tree is available without printing names or
-relationships; open the local JSON or SVG file to view its contents. These
-personal files are ignored by Git.
+relationships. Existing plaintext tree files are encrypted the next time they
+are loaded; any previously generated SVG is removed. The web interface can
+also explicitly download an SVG when requested. The encrypted tree file is
+ignored by Git.
 
 In local mode BitGenesis addresses the person using it as `Utente` in Italian
 and `User` in English; there is no local nickname setting. Choosing a personal

@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ctypes
 import json
+import os
 import re
+from ctypes import wintypes
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+_ENCRYPTED_TREE_HEADER = b"BGFAMILY\x01"
 _NAME_BODY = r"(?:[A-ZÀ-ÖØ-Þ][\w'’-]*)(?:\s+[A-ZÀ-ÖØ-Þ][\w'’-]*){0,2}"
 _NAME = r"(?P<{group}>" + _NAME_BODY.replace("{", "{{").replace("}", "}}") + r")"
 _CHILD_FIRST = re.compile(
@@ -164,10 +168,19 @@ def empty_family_tree() -> dict[str, object]:
 def read_family_tree(path: Path) -> dict[str, object]:
     """Read and validate the saved family tree."""
     path = Path(path)
+    _remove_saved_svg(path)
     if not path.exists():
         return empty_family_tree()
+    contents = path.read_bytes()
+    is_encrypted = contents.startswith(_ENCRYPTED_TREE_HEADER)
+    if is_encrypted:
+        contents = _unprotect_data(contents[len(_ENCRYPTED_TREE_HEADER) :])
+    else:
+        if not contents.lstrip().startswith(b"{"):
+            raise ValueError("Il formato del file dell'albero genealogico non è supportato.")
+        _write_encrypted_data(path, contents)
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(contents.decode("utf-8"))
     except (json.JSONDecodeError, UnicodeError) as error:
         raise ValueError(f"Il file dell'albero genealogico non è valido: {error}") from error
     if not isinstance(data, dict) or data.get("version") != 1:
@@ -564,25 +577,113 @@ def _prune_unrelated_people(tree: dict[str, object]) -> None:
 
 
 def save_family_tree(path: Path, tree: dict[str, object]) -> None:
-    """Atomically save the tree JSON and its ordered SVG visualization."""
+    """Atomically save the tree encrypted for the current Windows user."""
     _validate_tree(tree)
-    path = Path(path)
-    svg_path = path.with_suffix(".svg")
+    _write_encrypted_tree(Path(path), tree)
+
+
+def _write_encrypted_tree(path: Path, tree: dict[str, object]) -> None:
+    serialized = (json.dumps(tree, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    _write_encrypted_data(path, serialized)
+
+
+def _write_encrypted_data(path: Path, data: bytes) -> None:
     json_temp = path.with_name(f".{path.name}.tmp")
-    svg_temp = svg_path.with_name(f".{svg_path.name}.tmp")
+    _remove_saved_svg(path)
     try:
-        json_temp.write_text(
-            json.dumps(tree, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        svg_temp.write_text(render_family_tree_svg(tree), encoding="utf-8")
+        encrypted = _protect_data(data)
+        json_temp.write_bytes(_ENCRYPTED_TREE_HEADER + encrypted)
         json_temp.replace(path)
-        svg_temp.replace(svg_path)
     finally:
         if json_temp.exists():
             json_temp.unlink()
-        if svg_temp.exists():
-            svg_temp.unlink()
+
+
+def _remove_saved_svg(path: Path) -> None:
+    path.with_suffix(".svg").unlink(missing_ok=True)
+
+
+def _protect_data(data: bytes) -> bytes:
+    return _crypt_protect_data(data, protect=True)
+
+
+def _unprotect_data(data: bytes) -> bytes:
+    return _crypt_protect_data(data, protect=False)
+
+
+def _crypt_protect_data(data: bytes, *, protect: bool) -> bytes:
+    if os.name != "nt":
+        raise OSError("La protezione dell'albero genealogico richiede Windows.")
+    if not data:
+        raise OSError("Il file dell'albero genealogico cifrato non è valido.")
+
+    class DataBlob(ctypes.Structure):
+        _fields_ = [
+            ("cbData", wintypes.DWORD),
+            ("pbData", ctypes.POINTER(ctypes.c_ubyte)),
+        ]
+
+    source_buffer = ctypes.create_string_buffer(data, len(data))
+    source = DataBlob(
+        len(data),
+        ctypes.cast(source_buffer, ctypes.POINTER(ctypes.c_ubyte)),
+    )
+    result = DataBlob()
+    crypt32 = ctypes.WinDLL("crypt32", use_last_error=True)
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.LocalFree.argtypes = [ctypes.c_void_p]
+    kernel32.LocalFree.restype = ctypes.c_void_p
+    if protect:
+        crypt = crypt32.CryptProtectData
+        crypt.argtypes = [
+            ctypes.POINTER(DataBlob),
+            wintypes.LPCWSTR,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DataBlob),
+        ]
+    else:
+        crypt = crypt32.CryptUnprotectData
+        crypt.argtypes = [
+            ctypes.POINTER(DataBlob),
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            ctypes.c_void_p,
+            wintypes.DWORD,
+            ctypes.POINTER(DataBlob),
+        ]
+    crypt.restype = wintypes.BOOL
+    try:
+        succeeded = (
+            crypt(
+                ctypes.byref(source),
+                "BitGenesis family tree" if protect else None,
+                None,
+                None,
+                None,
+                0,
+                ctypes.byref(result),
+            )
+            if protect
+            else crypt(
+                ctypes.byref(source),
+                None,
+                None,
+                None,
+                None,
+                0,
+                ctypes.byref(result),
+            )
+        )
+        if not succeeded:
+            raise ctypes.WinError(ctypes.get_last_error())
+        return ctypes.string_at(result.pbData, result.cbData)
+    finally:
+        if result.pbData:
+            kernel32.LocalFree(ctypes.cast(result.pbData, ctypes.c_void_p))
 
 
 def render_family_tree_svg(tree: dict[str, object]) -> str:

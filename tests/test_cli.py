@@ -1,14 +1,43 @@
+import base64
+import os
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from bitgenesis.__main__ import main, run_chat
+from bitgenesis.family_tree import read_family_tree
 from bitgenesis.generate import ContextLengthError
 from bitgenesis.tokenizer import BPETokenizer
 
 
 class RunChatTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls._storage_patchers = []
+        if os.name != "nt":
+            cls._storage_patchers = [
+                patch(
+                    "bitgenesis.family_tree._protect_data",
+                    side_effect=lambda data: b"test-protected:"
+                    + base64.b64encode(data),
+                ),
+                patch(
+                    "bitgenesis.family_tree._unprotect_data",
+                    side_effect=lambda data: base64.b64decode(
+                        data.removeprefix(b"test-protected:"),
+                        validate=True,
+                    ),
+                ),
+            ]
+            for patcher in cls._storage_patchers:
+                patcher.start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        for patcher in cls._storage_patchers:
+            patcher.stop()
+
     def test_welcome_banner_reports_missing_model(self) -> None:
         output: list[str] = []
 
@@ -57,13 +86,11 @@ class RunChatTests(unittest.TestCase):
                 output_fn=output.append,
                 family_tree_path=tree_path,
             )
-
             self.assertTrue(tree_path.is_file())
-            self.assertTrue(tree_path.with_suffix(".svg").is_file())
+            self.assertFalse(tree_path.with_suffix(".svg").exists())
             self.assertIn(
                 "  BitGenesis > Ho aggiunto 1 relazione genealogica esplicita. "
-                "Grafica: "
-                f"{tree_path.with_suffix('.svg')}",
+                "Dati protetti localmente.",
                 output,
             )
             response = "\n".join(output)
@@ -74,10 +101,10 @@ class RunChatTests(unittest.TestCase):
             )
             self.assertNotIn("TestPersonA", response)
             self.assertNotIn("TestPersonB", response)
-            self.assertIn("TestPersonA", tree_path.read_text(encoding="utf-8"))
-            self.assertIn(
-                "TestPersonB",
-                tree_path.with_suffix(".svg").read_text(encoding="utf-8"),
+            self.assertNotIn(b"TestPerson", tree_path.read_bytes())
+            self.assertEqual(
+                read_family_tree(tree_path)["parent_child"],
+                [{"parent": "TestPersonA", "child": "TestPersonB"}],
             )
 
     def test_chat_saves_sibling_relationships_and_shows_tree(self) -> None:
@@ -99,11 +126,15 @@ class RunChatTests(unittest.TestCase):
             )
 
             self.assertTrue(tree_path.is_file())
-            self.assertTrue(tree_path.with_suffix(".svg").is_file())
+            self.assertFalse(tree_path.with_suffix(".svg").exists())
             response = "\n".join(output)
             self.assertNotIn("TestPersonA", response)
             self.assertNotIn("TestPersonB", response)
-            self.assertIn("TestPersonA", tree_path.read_text(encoding="utf-8"))
+            self.assertNotIn(b"TestPerson", tree_path.read_bytes())
+            self.assertEqual(
+                read_family_tree(tree_path)["sibling_pairs"],
+                [{"first": "TestPersonA", "second": "TestPersonB"}],
+            )
 
     def test_chat_saves_spouse_relationships_and_shows_tree(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -124,11 +155,15 @@ class RunChatTests(unittest.TestCase):
             )
 
             self.assertTrue(tree_path.is_file())
-            self.assertTrue(tree_path.with_suffix(".svg").is_file())
+            self.assertFalse(tree_path.with_suffix(".svg").exists())
             response = "\n".join(output)
             self.assertNotIn("TestPersonH", response)
             self.assertNotIn("TestPersonK", response)
-            self.assertIn("TestPersonH", tree_path.read_text(encoding="utf-8"))
+            self.assertNotIn(b"TestPerson", tree_path.read_bytes())
+            self.assertEqual(
+                read_family_tree(tree_path)["spouse_pairs"],
+                [{"first": "TestPersonH", "second": "TestPersonK"}],
+            )
 
     def test_reports_missing_model_and_exits_in_italian(self) -> None:
         messages = iter(["Ciao BitGenesis", " esci "])

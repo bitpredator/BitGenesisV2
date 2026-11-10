@@ -338,8 +338,7 @@ def run_chat(
                         else "Relazione non trovata."
                     )
                     write_output(
-                        f"  BitGenesis > {result} Grafica: "
-                        f"{saved_family_tree_path.with_suffix('.svg')}"
+                        f"  BitGenesis > {result} Dati protetti localmente."
                     )
                 else:
                     write_output(
@@ -447,7 +446,7 @@ def run_chat(
                     response = (
                         f"Ho aggiunto {added_count} "
                         f"{'relazione genealogica esplicita' if added_count == 1 else 'relazioni genealogiche esplicite'}. "
-                        f"Grafica: {saved_family_tree_path.with_suffix('.svg')}"
+                        "Dati protetti localmente."
                         if added_count
                         else "Queste relazioni sono già presenti "
                         "nell'albero genealogico."
@@ -456,7 +455,7 @@ def run_chat(
                         response = (
                             f"I added {added_count} explicit "
                             f"{'family relationship' if added_count == 1 else 'family relationships'}. "
-                            f"Graphic: {saved_family_tree_path.with_suffix('.svg')}"
+                            "Data is protected locally."
                             if added_count
                             else "These relationships are already in the family tree."
                         )
